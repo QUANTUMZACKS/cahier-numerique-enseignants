@@ -130,26 +130,53 @@ public class MainActivity extends Activity {
         });
     }
 
-    private class PrintBridge {
-        private final WebView target;
-        PrintBridge(WebView target) { this.target = target; }
+  private class PrintBridge {
+    private final WebView target;
+    PrintBridge(WebView target) { this.target = target; }
 
-        @JavascriptInterface
-        public void print() {
-            runOnUiThread(() -> {
-                PrintManager manager = (PrintManager) getSystemService(PRINT_SERVICE);
-                if (manager != null) {
-                    String name = "Cahier-de-Bord-" + System.currentTimeMillis();
-                    PrintAttributes attrs = new PrintAttributes.Builder()
-                            .setMediaSize(PrintAttributes.MediaSize.ISO_A4.asLandscape())
-                            .setResolution(new PrintAttributes.Resolution("pdf", "pdf", 300, 300))
-                            .setMinMargins(PrintAttributes.Margins.NO_MARGINS)
-                            .setColorMode(PrintAttributes.COLOR_MODE_COLOR)
-                            .build();
-                    PrintDocumentAdapter adapter = target.createPrintDocumentAdapter(name);
-                    manager.print(name, adapter, attrs);
-                }
-            });
-        }
+    @JavascriptInterface
+    public void print() {
+        // ✅ VRAI TÉLÉCHARGEMENT : pas d'aperçu, ça va direct dans Téléchargements
+        runOnUiThread(() -> {
+            try {
+                String name = "Tableau-Synoptique-" + System.currentTimeMillis();
+                String fileName = name + ".pdf";
+
+                java.io.File dir = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS);
+                if (!dir.exists()) dir.mkdirs();
+                java.io.File file = new java.io.File(dir, fileName);
+
+                android.os.ParcelFileDescriptor fd = android.os.ParcelFileDescriptor.open(file, android.os.ParcelFileDescriptor.MODE_READ_WRITE | android.os.ParcelFileDescriptor.MODE_CREATE | android.os.ParcelFileDescriptor.MODE_TRUNCATE);
+
+                android.print.PrintAttributes attrs = new android.print.PrintAttributes.Builder()
+                        .setMediaSize(android.print.PrintAttributes.MediaSize.ISO_A4.asLandscape())
+                        .setResolution(new android.print.PrintAttributes.Resolution("pdf", "pdf", 300, 300))
+                        .setMinMargins(android.print.PrintAttributes.Margins.NO_MARGINS)
+                        .setColorMode(android.print.PrintAttributes.COLOR_MODE_COLOR)
+                        .build();
+
+                android.print.PrintDocumentAdapter adapter = target.createPrintDocumentAdapter(name);
+
+                adapter.onLayout(null, attrs, null, new android.print.PrintDocumentAdapter.LayoutResultCallback() {
+                    @Override
+                    public void onLayoutFinished(android.print.PrintDocumentInfo info, boolean changed) {
+                        adapter.onWrite(new android.print.PageRange[]{android.print.PageRange.ALL_PAGES}, fd, new android.os.CancellationSignal(), new android.print.PrintDocumentAdapter.WriteResultCallback() {
+                            @Override
+                            public void onWriteFinished(android.print.PageRange[] pages) {
+                                try { fd.close(); } catch (Exception e) {}
+                                android.widget.Toast.makeText(MainActivity.this, "PDF téléchargé : " + fileName, android.widget.Toast.LENGTH_LONG).show();
+                            }
+                            @Override
+                            public void onWriteFailed(CharSequence error) {
+                                android.widget.Toast.makeText(MainActivity.this, "Échec PDF", android.widget.Toast.LENGTH_SHORT).show();
+                            }
+                        });
+                    }
+                }, null);
+
+            } catch (Exception e) {
+                android.widget.Toast.makeText(MainActivity.this, "Erreur : " + e.getMessage(), android.widget.Toast.LENGTH_LONG).show();
+            }
+        });
     }
 }
