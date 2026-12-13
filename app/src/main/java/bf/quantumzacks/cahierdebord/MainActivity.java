@@ -2,32 +2,33 @@ package bf.quantumzacks.cahierdebord;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Bundle;
+import android.print.PrintAttributes;
+import android.print.PrintDocumentAdapter;
 import android.print.PrintManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
-import android.webkit.WebSettings;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
 
-
 public class MainActivity extends Activity {
+
     private WebView webView;
-    private WebView popupView;
     private ValueCallback<Uri[]> fileCallback;
     private static final int PICK_PDF = 4102;
 
-    @Override public void onCreate(Bundle savedInstanceState) {
+    @Override
+    public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         getWindow().setStatusBarColor(android.graphics.Color.rgb(10, 47, 107));
         getWindow().setNavigationBarColor(android.graphics.Color.BLACK);
-
-
 
         webView = new WebView(this);
         setContentView(webView);
@@ -35,7 +36,8 @@ public class MainActivity extends Activity {
         webView.loadUrl("file:///android_asset/index.html");
     }
 
-    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == PICK_PDF && fileCallback != null) {
             Uri[] result = null;
@@ -58,46 +60,72 @@ public class MainActivity extends Activity {
         settings.setBuiltInZoomControls(false);
         settings.setDisplayZoomControls(false);
         settings.setDefaultTextEncodingName("UTF-8");
+
         view.addJavascriptInterface(new PrintBridge(view), "NativePrint");
 
+        view.addJavascriptInterface(new Object() {
+            @JavascriptInterface
+            public void imprimer() {
+                new PrintBridge(view).print();
+            }
+        }, "Android");
+
         view.setWebViewClient(new WebViewClient() {
-            @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest request) {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest request) {
                 String url = request.getUrl().toString();
                 return !(url.startsWith("file:") || url.startsWith("https://"));
+            }
+            @Override
+            public void onPageStarted(WebView v, String url, Bitmap favicon) {
+                super.onPageStarted(v, url, favicon);
+            }
+            @Override
+            public void onPageFinished(WebView v, String url) {
+                super.onPageFinished(v, url);
             }
         });
 
         view.setWebChromeClient(new WebChromeClient() {
-            @Override public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> callback, FileChooserParams params) {
-                if (fileCallback != null) fileCallback.onReceiveValue(null);
-                fileCallback = callback;
-                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            @Override
+            public boolean onShowFileChooser(WebView webView, ValueCallback<Uri[]> filePathCallback, FileChooserParams fileChooserParams) {
+                if (fileCallback != null) {
+                    fileCallback.onReceiveValue(null);
+                }
+                fileCallback = filePathCallback;
+                Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
                 intent.addCategory(Intent.CATEGORY_OPENABLE);
-                intent.setType("application/pdf");
-                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                startActivityForResult(intent, PICK_PDF);
+                intent.setType("*/*");
+                String[] mimeTypes = {"application/pdf", "image/*"};
+                intent.putExtra(Intent.EXTRA_MIME_TYPES, mimeTypes);
+                try {
+                    startActivityForResult(Intent.createChooser(intent, "Choisir un fichier"), PICK_PDF);
+                } catch (Exception e) {
+                    fileCallback = null;
+                    return false;
+                }
                 return true;
             }
 
-            @Override public boolean onCreateWindow(WebView source, boolean isDialog, boolean isUserGesture, android.os.Message resultMsg) {
-                WebView child = new WebView(MainActivity.this);
-                popupView = child;
-                configure(child, true);
-                child.setLayoutParams(new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            @Override
+            public boolean onCreateWindow(WebView view, boolean isDialog, boolean isUserGesture, android.os.Message resultMsg) {
+                WebView newWebView = new WebView(MainActivity.this);
+                configure(newWebView, true);
                 FrameLayout container = new FrameLayout(MainActivity.this);
-                container.addView(child);
+                container.addView(newWebView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
                 setContentView(container);
                 WebView.WebViewTransport transport = (WebView.WebViewTransport) resultMsg.obj;
-                transport.setWebView(child);
+                transport.setWebView(newWebView);
                 resultMsg.sendToTarget();
-                child.setWebViewClient(new WebViewClient());
                 return true;
             }
+        });
 
-            @Override public void onCloseWindow(WebView window) {
-                if (popupView != null) { popupView.destroy(); popupView = null; }
-                setContentView(webView);
+        view.setDownloadListener((url, userAgent, contentDisposition, mimetype, contentLength) -> {
+            try {
+                Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+                startActivity(intent);
+            } catch (Exception e) {
             }
         });
     }
@@ -105,24 +133,23 @@ public class MainActivity extends Activity {
     private class PrintBridge {
         private final WebView target;
         PrintBridge(WebView target) { this.target = target; }
-        @JavascriptInterface public void print() {
+
+        @JavascriptInterface
+        public void print() {
             runOnUiThread(() -> {
                 PrintManager manager = (PrintManager) getSystemService(PRINT_SERVICE);
                 if (manager != null) {
                     String name = "Cahier-de-Bord-" + System.currentTimeMillis();
-                    manager.print(name, target.createPrintDocumentAdapter(name), null);
+                    PrintAttributes attrs = new PrintAttributes.Builder()
+                            .setMediaSize(PrintAttributes.MediaSize.ISO_A4.asLandscape())
+                            .setResolution(new PrintAttributes.Resolution("pdf", "pdf", 300, 300))
+                            .setMinMargins(PrintAttributes.Margins.NO_MARGINS)
+                            .setColorMode(PrintAttributes.COLOR_MODE_COLOR)
+                            .build();
+                    PrintDocumentAdapter adapter = target.createPrintDocumentAdapter(name);
+                    manager.print(name, adapter, attrs);
                 }
             });
         }
-    }
-
-    @Override public void onBackPressed() {
-        if (webView != null && webView.canGoBack()) webView.goBack();
-        else super.onBackPressed();
-    }
-
-    @Override protected void onDestroy() {
-        if (webView != null) { webView.destroy(); webView = null; }
-        super.onDestroy();
     }
 }
