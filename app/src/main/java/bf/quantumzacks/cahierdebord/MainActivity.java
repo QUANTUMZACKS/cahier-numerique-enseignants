@@ -7,7 +7,8 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.print.PrintAttributes;
 import android.print.PrintDocumentAdapter;
-import android.print.PrintManager;
+import android.os.CancellationSignal;
+import android.os.ParcelFileDescriptor;
 import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -17,12 +18,23 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
+import org.json.JSONObject;
+import java.io.ByteArrayOutputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 
 public class MainActivity extends Activity {
 
     private WebView webView;
     private ValueCallback<Uri[]> fileCallback;
     private static final int PICK_PDF = 4102;
+    private static final int CREATE_PDF = 4103;
+    private static final int CREATE_BACKUP = 4104;
+    private static final int OPEN_BACKUP = 4105;
+    private String pendingBackupJson;
+    private WebView pdfWebView;
+    private String pendingPdfName = "document";
+    private boolean pendingPdfLandscape = false;
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -46,6 +58,29 @@ public class MainActivity extends Activity {
             }
             fileCallback.onReceiveValue(result);
             fileCallback = null;
+            return;
+        }
+        if (requestCode == CREATE_PDF) {
+            if (resultCode == Activity.RESULT_OK && data != null && data.getData() != null) {
+                writePdfToUri(data.getData());
+            } else {
+                destroyPdfWebView();
+                android.widget.Toast.makeText(this, "Enregistrement PDF annulé.", android.widget.Toast.LENGTH_SHORT).show();
+            }
+            return;
+        }
+        if (requestCode == CREATE_BACKUP) {
+            if (resultCode == Activity.RESULT_OK && data != null && data.getData() != null && pendingBackupJson != null) {
+                writeBackup(data.getData(), pendingBackupJson);
+            } else {
+                notifyBackup(false, "Sauvegarde annulée : aucun fichier n'a été enregistré.");
+            }
+            pendingBackupJson = null;
+            return;
+        }
+        if (requestCode == OPEN_BACKUP) {
+            if (resultCode == Activity.RESULT_OK && data != null && data.getData() != null) readBackup(data.getData());
+            return;
         }
     }
 
@@ -61,12 +96,19 @@ public class MainActivity extends Activity {
         settings.setDisplayZoomControls(false);
         settings.setDefaultTextEncodingName("UTF-8");
 
-        view.addJavascriptInterface(new PrintBridge(view), "NativePrint");
+        view.addJavascriptInterface(new PrintBridge(), "NativePrint");
+        view.addJavascriptInterface(new Object() {
+            @JavascriptInterface
+            public void saveBackup(String json) { runOnUiThread(() -> beginCreateBackup(json)); }
+            @JavascriptInterface
+            public void chooseBackup() { runOnUiThread(() -> beginOpenBackup()); }
+        }, "NativeBackup");
 
         view.addJavascriptInterface(new Object() {
             @JavascriptInterface
             public void imprimer() {
-                new PrintBridge(view).print();
+                runOnUiThread(() -> android.widget.Toast.makeText(MainActivity.this,
+                        "Utilise le bouton d'exportation PDF du document.", android.widget.Toast.LENGTH_SHORT).show());
             }
         }, "Android");
 
@@ -130,53 +172,158 @@ public class MainActivity extends Activity {
         });
     }
 
-  private class PrintBridge {
-    private final WebView target;
-    PrintBridge(WebView target) { this.target = target; }
+  private void beginCreateBackup(String json) {
+      if (json == null || json.trim().isEmpty()) { notifyBackup(false, "Aucune donnée à sauvegarder."); return; }
+      pendingBackupJson = json;
+      String date = new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.FRANCE).format(new java.util.Date());
+      Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+      intent.addCategory(Intent.CATEGORY_OPENABLE);
+      intent.setType("application/json");
+      intent.putExtra(Intent.EXTRA_TITLE, "Sauvegarde-Cahier-de-Bord-" + date + ".json");
+      try { startActivityForResult(intent, CREATE_BACKUP); }
+      catch (Exception e) { pendingBackupJson = null; notifyBackup(false, "Impossible d'ouvrir l'enregistrement : " + e.getMessage()); }
+  }
 
+  private void beginOpenBackup() {
+      Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+      intent.addCategory(Intent.CATEGORY_OPENABLE);
+      intent.setType("application/json");
+      try { startActivityForResult(intent, OPEN_BACKUP); }
+      catch (Exception e) { notifyBackup(false, "Impossible d'ouvrir les fichiers : " + e.getMessage()); }
+  }
+
+  private void writeBackup(Uri uri, String json) {
+      try (OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
+          if (out == null) throw new IllegalStateException("Le fichier de destination est inaccessible.");
+          out.write(json.getBytes(StandardCharsets.UTF_8)); out.flush();
+          notifyBackup(true, "Sauvegarde enregistrée avec succès. Conserve ce fichier en lieu sûr.");
+          android.widget.Toast.makeText(this, "Sauvegarde enregistrée", android.widget.Toast.LENGTH_LONG).show();
+      } catch (Exception e) { notifyBackup(false, "Échec de la sauvegarde : " + e.getMessage()); }
+  }
+
+  private void readBackup(Uri uri) {
+      try (java.io.InputStream in = getContentResolver().openInputStream(uri);
+           ByteArrayOutputStream buffer = new ByteArrayOutputStream()) {
+          if (in == null) throw new IllegalStateException("Le fichier est inaccessible.");
+          byte[] data = new byte[8192]; int n;
+          while ((n = in.read(data)) != -1) buffer.write(data, 0, n);
+          String quoted = JSONObject.quote(buffer.toString("UTF-8"));
+          runOnUiThread(() -> { if (webView != null) webView.evaluateJavascript("window.importerSauvegardeNative && window.importerSauvegardeNative(" + quoted + ")", null); });
+      } catch (Exception e) { notifyBackup(false, "Impossible de lire la sauvegarde : " + e.getMessage()); }
+  }
+
+  private void notifyBackup(boolean ok, String message) {
+      runOnUiThread(() -> {
+          if (webView != null) {
+              String quoted = JSONObject.quote(message == null ? "" : message);
+              webView.evaluateJavascript("window.sauvegardeNativeTerminee && window.sauvegardeNativeTerminee(" + ok + "," + quoted + ")", null);
+          }
+          if (!ok) android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_LONG).show();
+      });
+  }
+
+  private class PrintBridge {
     @JavascriptInterface
-    public void print() {
-        // ✅ VRAI TÉLÉCHARGEMENT : pas d'aperçu, ça va direct dans Téléchargements
+    public void savePdf(String html, String fileName, boolean landscape) {
+        if (html == null || html.trim().isEmpty()) return;
         runOnUiThread(() -> {
             try {
-                String name = "Tableau-Synoptique-" + System.currentTimeMillis();
-                String fileName = name + ".pdf";
-
-                java.io.File dir = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS);
-                if (!dir.exists()) dir.mkdirs();
-                java.io.File file = new java.io.File(dir, fileName);
-
-                android.os.ParcelFileDescriptor fd = android.os.ParcelFileDescriptor.open(file, android.os.ParcelFileDescriptor.MODE_READ_WRITE | android.os.ParcelFileDescriptor.MODE_CREATE | android.os.ParcelFileDescriptor.MODE_TRUNCATE);
-
-                android.print.PrintAttributes attrs = new android.print.PrintAttributes.Builder()
-                        .setMediaSize(android.print.PrintAttributes.MediaSize.ISO_A4.asLandscape())
-                        .setResolution(new android.print.PrintAttributes.Resolution("pdf", "pdf", 300, 300))
-                        .setMinMargins(android.print.PrintAttributes.Margins.NO_MARGINS)
-                        .setColorMode(android.print.PrintAttributes.COLOR_MODE_COLOR)
-                        .build();
-
-                android.print.PrintDocumentAdapter adapter = target.createPrintDocumentAdapter(name);
-
-                adapter.onLayout(null, attrs, null, new android.print.PrintDocumentAdapter.LayoutResultCallback() {
+                destroyPdfWebView();
+                pendingPdfName = (fileName == null || fileName.trim().isEmpty()) ? "document" : fileName.trim();
+                pendingPdfLandscape = landscape;
+                pdfWebView = new WebView(MainActivity.this);
+                WebSettings settings = pdfWebView.getSettings();
+                settings.setJavaScriptEnabled(false);
+                settings.setDomStorageEnabled(true);
+                settings.setAllowFileAccess(true);
+                pdfWebView.setWebViewClient(new WebViewClient() {
                     @Override
-                    public void onLayoutFinished(android.print.PrintDocumentInfo info, boolean changed) {
-                        adapter.onWrite(new android.print.PageRange[]{android.print.PageRange.ALL_PAGES}, fd, new android.os.CancellationSignal(), new android.print.PrintDocumentAdapter.WriteResultCallback() {
-                            @Override
-                            public void onWriteFinished(android.print.PageRange[] pages) {
-                                try { fd.close(); } catch (Exception e) {}
-                                android.widget.Toast.makeText(MainActivity.this, "PDF téléchargé : " + fileName, android.widget.Toast.LENGTH_LONG).show();
-                            }
-                            @Override
-                            public void onWriteFailed(CharSequence error) {
-                                android.widget.Toast.makeText(MainActivity.this, "Échec PDF", android.widget.Toast.LENGTH_SHORT).show();
-                            }
-                        });
+                    public void onPageFinished(WebView view, String url) {
+                        super.onPageFinished(view, url);
+                        Intent create = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                        create.addCategory(Intent.CATEGORY_OPENABLE);
+                        create.setType("application/pdf");
+                        create.putExtra(Intent.EXTRA_TITLE, pendingPdfName + ".pdf");
+                        try {
+                            startActivityForResult(create, CREATE_PDF);
+                        } catch (Exception ex) {
+                            destroyPdfWebView();
+                            android.widget.Toast.makeText(MainActivity.this,
+                                    "Impossible d'ouvrir l'enregistrement PDF : " + ex.getMessage(),
+                                    android.widget.Toast.LENGTH_LONG).show();
+                        }
                     }
-                }, null);
-
+                });
+                pdfWebView.loadDataWithBaseURL("file:///android_asset/", html, "text/html", "UTF-8", null);
             } catch (Exception e) {
-                android.widget.Toast.makeText(MainActivity.this, "Erreur : " + e.getMessage(), android.widget.Toast.LENGTH_LONG).show();
+                destroyPdfWebView();
+                android.widget.Toast.makeText(MainActivity.this, "Erreur de préparation PDF : " + e.getMessage(),
+                        android.widget.Toast.LENGTH_LONG).show();
             }
         });
     }
+  }
+
+  private void writePdfToUri(Uri destination) {
+      if (pdfWebView == null) return;
+      try {
+          ParcelFileDescriptor descriptor = getContentResolver().openFileDescriptor(destination, "w");
+          if (descriptor == null) throw new IllegalStateException("Destination PDF inaccessible.");
+          PrintAttributes.MediaSize media = pendingPdfLandscape
+                  ? PrintAttributes.MediaSize.ISO_A4.asLandscape()
+                  : PrintAttributes.MediaSize.ISO_A4;
+          PrintAttributes attributes = new PrintAttributes.Builder()
+                  .setMediaSize(media)
+                  .setResolution(new PrintAttributes.Resolution("pdf", "pdf", 300, 300))
+                  .setMinMargins(PrintAttributes.Margins.NO_MARGINS)
+                  .setColorMode(PrintAttributes.COLOR_MODE_COLOR)
+                  .build();
+          PrintDocumentAdapter adapter = pdfWebView.createPrintDocumentAdapter(pendingPdfName);
+          adapter.onLayout(null, attributes, new CancellationSignal(), new PrintDocumentAdapter.LayoutResultCallback() {
+              @Override
+              public void onLayoutFinished(android.print.PrintDocumentInfo info, boolean changed) {
+                  adapter.onWrite(new android.print.PageRange[]{android.print.PageRange.ALL_PAGES}, descriptor,
+                          new CancellationSignal(), new PrintDocumentAdapter.WriteResultCallback() {
+                      @Override
+                      public void onWriteFinished(android.print.PageRange[] pages) {
+                          try { descriptor.close(); } catch (Exception ignored) { }
+                          android.widget.Toast.makeText(MainActivity.this, "PDF enregistré avec succès.",
+                                  android.widget.Toast.LENGTH_LONG).show();
+                          destroyPdfWebView();
+                      }
+                      @Override
+                      public void onWriteFailed(CharSequence error) {
+                          try { descriptor.close(); } catch (Exception ignored) { }
+                          android.widget.Toast.makeText(MainActivity.this, "Échec de création du PDF : " + error,
+                                  android.widget.Toast.LENGTH_LONG).show();
+                          destroyPdfWebView();
+                      }
+                      @Override
+                      public void onWriteCancelled() {
+                          try { descriptor.close(); } catch (Exception ignored) { }
+                          destroyPdfWebView();
+                      }
+                  });
+              }
+              @Override
+              public void onLayoutFailed(CharSequence error) {
+                  try { descriptor.close(); } catch (Exception ignored) { }
+                  android.widget.Toast.makeText(MainActivity.this, "Mise en page PDF impossible : " + error,
+                          android.widget.Toast.LENGTH_LONG).show();
+                  destroyPdfWebView();
+              }
+          }, null);
+      } catch (Exception e) {
+          android.widget.Toast.makeText(this, "Erreur d'enregistrement PDF : " + e.getMessage(),
+                  android.widget.Toast.LENGTH_LONG).show();
+          destroyPdfWebView();
+      }
+  }
+
+  private void destroyPdfWebView() {
+      if (pdfWebView != null) {
+          try { pdfWebView.stopLoading(); pdfWebView.destroy(); } catch (Exception ignored) { }
+          pdfWebView = null;
+      }
+  }
 }

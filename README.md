@@ -18,21 +18,17 @@ Il n'existe pas d'APK unique garantissant le fonctionnement sur absolument toute
 
 Pour une publication installable et distribuable, configurez une clé de signature (voir ci-dessous). Sans clé, Gradle produit un APK release non signé, utile pour vérifier la compilation mais pas pour une distribution finale.
 
-## Signature release GitHub
-Créer une clé privée une seule fois, dans un environnement sécurisé :
+## Signature release GitHub — conserver la même clé pour les mises à jour
 
-```bash
-keytool -genkeypair -v -keystore cahier-release.jks -alias cahier -keyalg RSA -keysize 2048 -validity 10000
-base64 -w 0 cahier-release.jks
-```
+**Important :** l'APK installé sur les téléphones ne peut être mis à jour que si le nouvel APK est signé avec exactement la même clé privée. Ne créez pas une nouvelle clé à chaque compilation et ne désinstallez pas l'application pour contourner une erreur de signature (cela peut supprimer les données locales).
 
-Dans GitHub : **Settings → Secrets and variables → Actions → New repository secret**, ajouter :
-- `ANDROID_KEYSTORE_BASE64` : résultat de la commande base64
-- `ANDROID_KEYSTORE_PASSWORD` : mot de passe du keystore
-- `ANDROID_KEY_ALIAS` : `cahier` (ou l'alias choisi)
-- `ANDROID_KEY_PASSWORD` : mot de passe de la clé
+Dans GitHub : **Settings → Secrets and variables → Actions → New repository secret**, configurer les quatre secrets suivants avec la clé qui a signé l'APK actuellement distribué :
+- `ANDROID_KEYSTORE_BASE64` : contenu Base64 du fichier `.jks` existant ;
+- `ANDROID_KEYSTORE_PASSWORD` : mot de passe du keystore ;
+- `ANDROID_KEY_ALIAS` : alias exact de la clé ;
+- `ANDROID_KEY_PASSWORD` : mot de passe de la clé.
 
-Ne jamais publier le fichier `.jks`, ni les mots de passe. Relancer ensuite le workflow. L'APK Release généré sera signé.
+Le workflow vérifie la présence et l'alias du keystore puis signe l'APK avec cette clé. Il s'arrête volontairement si les secrets sont absents : il ne fabrique jamais une clé de remplacement. **Si la clé qui a signé l'APK installé est perdue, ne distribuez pas cette mise à jour avant d'avoir retrouvé la bonne clé.**
 
 ## Construire avec Termux
 La construction Android complète sur téléphone nécessite Java 17, Gradle et un Android SDK correctement installé/configuré. Ce n'est pas toujours simple sur Termux. La méthode GitHub Actions ci-dessus est la méthode conseillée depuis Android.
@@ -53,3 +49,11 @@ Ouvrir le dossier décompressé comme projet Gradle. Installer Android SDK Platf
 - Désinstaller l'application ou effacer ses données peut supprimer les données locales. Faire des sauvegardes régulières depuis les fonctions disponibles dans l'application.
 - Le PDF.js du HTML source est chargé depuis cdnjs : une connexion Internet est nécessaire pour cette fonction d'import PDF.
 - L'identifiant Android est `bf.quantumzacks.cahierdebord`. Le nom affiché est « Cahier de Bord Numérique ».
+
+
+## Sauvegarde et restauration des données
+- Depuis le menu principal, ouvrir **Sécurité et sauvegarde**.
+- Appuyer sur **Sauvegarder toutes mes données**, puis choisir l'emplacement du fichier `.json` dans le sélecteur Android.
+- Pour récupérer des données, choisir le fichier de sauvegarde correspondant. La restauration remplace les données locales de l'appareil ; effectuer d'abord une sauvegarde de sécurité de l'appareil courant.
+- Le fichier peut contenir des renseignements personnels sur les élèves et leurs familles : le conserver dans un emplacement privé et ne pas le publier.
+- Refaire la sauvegarde régulièrement et avant toute désinstallation ou réinitialisation du téléphone.
