@@ -37,9 +37,10 @@ jobs:
             echo "ERREUR : les secrets de signature sont absents. Ne pas générer une nouvelle clé." >&2
             exit 1
           fi
-          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/cahier-release.jks"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\n\r ' | base64 --decode > "$RUNNER_TEMP/cahier-release.jks"
+          ls -lh "$RUNNER_TEMP/cahier-release.jks"
           chmod 600 "$RUNNER_TEMP/cahier-release.jks"
-          keytool -list -keystore "$RUNNER_TEMP/cahier-release.jks" -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" >/dev/null
+          keytool -list -keystore "$RUNNER_TEMP/cahier-release.jks" -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS"
 
       - name: Construire APK Release signé avec la clé existante
         env:
