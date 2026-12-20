@@ -621,6 +621,14 @@ function actualiserSynoptique(){
 }
 
 async function qzTelechargerPDF(contenuHtml, nomFichier, orientation='portrait', marge=8, cssSupplementaire=''){
+  if (typeof NativePrint !== 'undefined' && NativePrint.savePdf) {
+    try {
+      var _isLandscape = (orientation === 'landscape');
+      NativePrint.savePdf(contenuHtml, nomFichier, _isLandscape);
+      return;
+    } catch(e) { console.error('NativePrint err', e); }
+  }
+
   // Crée un iframe isolé pour l'impression
   var iframe = document.createElement('iframe');
   iframe.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;';
