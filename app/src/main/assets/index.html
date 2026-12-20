@@ -672,7 +672,7 @@ async function imprimerSynoptique(){
  .syn-sign{position:absolute;right:5%;bottom:10mm;text-align:center;line-height:1.7}
  .syn-footer{position:absolute;bottom:0mm;right:2mm;font-style:italic}
  </style>`;
- await qzTelechargerPDF(css+page,'Tableau_synoptique_'+cycle+'_'+tr.replaceAll(' ','_')+'.pdf','landscape',8);
+ const _nom=('Tableau_synoptique_'+cycle+'_'+tr.replaceAll(' ','_')+'.pdf'); if(typeof NativePrint!=='undefined'&&NativePrint.savePdf){NativePrint.savePdf(css+page,_nom,true);}else{await qzTelechargerPDF(css+page,_nom,'landscape',8);}
 }
 
 function exporterSynoptiqueExcel(){
