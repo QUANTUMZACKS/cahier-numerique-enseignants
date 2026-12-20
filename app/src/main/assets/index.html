@@ -356,7 +356,7 @@ setTimeout(function(){
   if (typeof jsPDF !== 'undefined' && jsPDF.prototype) {
     var _orig = jsPDF.prototype.output;
     jsPDF.prototype.output = function(t){
-      if (t === 'pdfjsnewwindow') return _orig.call(this, 'datauristring');
+      if (t === 'datauristring') return _orig.call(this, 'datauristring');
       return _orig.apply(this, arguments);
     };
   }
@@ -372,7 +372,7 @@ setTimeout(function(){
       clearInterval(iv);
       var _orig = jsPDF.prototype.output;
       jsPDF.prototype.output = function(t){
-        if (t === 'pdfjsnewwindow') {
+        if (t === 'datauristring') {
           console.log('[PATCH] pdfjsnewwindow → datauristring');
           return _orig.call(this, 'datauristring');
         }
