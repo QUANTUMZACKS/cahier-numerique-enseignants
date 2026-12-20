@@ -245,7 +245,6 @@ public class MainActivity extends Activity {
             if (ext == null) ext = ".bin";
             nom = "export_" + System.currentTimeMillis() + ext;
         }
-        // Si l'extension est .bin, on va tenter de la corriger plus tard avec le vrai type MIME
         return nom;
     }
 
@@ -269,7 +268,7 @@ public class MainActivity extends Activity {
             || lower.endsWith(".png") || lower.endsWith(".jpg");
         if (aExtension) return nom;
         String ext = extensionSelonMime(mimetype);
-        if (ext == null) ext = ".pdf"; // par défaut : PDF
+        if (ext == null) ext = ".pdf";
         if (lower.endsWith(".bin")) {
             return nom.substring(0, nom.length() - 4) + ext;
         }
@@ -278,184 +277,7 @@ public class MainActivity extends Activity {
 
     private void enregistrerFichierDansDownloads(byte[] bytes, String nom, String mimetype) {
         try {
-            nom = corrigerNomAvecMime(nom, mimetype);
-            // Détermine le bon mime selon l'extension finale
-            String lower = nom.toLowerCase(Locale.ROOT);
-            if (mimetype == null || mimetype.isEmpty() || mimetype.equals("application/octet-stream")) {
-                if (lower.endsWith(".pdf")) mimetype = "application/pdf";
-                else if (lower.endsWith(".xlsx")) mimetype = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
-                else if (lower.endsWith(".json")) mimetype = "application/json";
-                else if (lower.endsWith(".csv")) mimetype = "text/csv";
-            }
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                ContentValues values = new ContentValues();
-                values.put(MediaStore.Downloads.DISPLAY_NAME, nom);
-                values.put(MediaStore.Downloads.MIME_TYPE,
-                    mimetype != null && !mimetype.isEmpty() ? mimetype : "application/octet-stream");
-                values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
-                Uri uri = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
-                if (uri == null) throw new IllegalStateException("Impossible de créer le fichier dans Downloads");
-                try (OutputStream out = getContentResolver().openOutputStream(uri)) {
-                    out.write(bytes);
-                    out.flush();
-                }
-            } else {
-                File dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
-                if (!dir.exists()) dir.mkdirs();
-                File f = new File(dir, nom);
-                try (FileOutputStream fos = new FileOutputStream(f)) {
-                    fos.write(bytes);
-                    fos.flush();
-                }
-            }
-            runOnUiThread(() -> Toast.makeText(this,
-                "Fichier enregistré : " + nom, Toast.LENGTH_LONG).show());
-        } catch (Exception e) {
-            runOnUiThread(() -> Toast.makeText(this,
-                "Erreur enregistrement : " + e.getMessage(), Toast.LENGTH_LONG).show());
-        }
-    }
-
-    private class NativeSaveBridge {
-        @JavascriptInterface
-        public void sauvegarderFichier(String base64, String nom, String mimetype) {
-            try {
-                byte[] bytes = Base64.decode(base64, Base64.DEFAULT);
-                enregistrerFichierDansDownloads(bytes, nom, mimetype);
-            } catch (Exception e) {
-                runOnUiThread(() -> Toast.makeText(MainActivity.this,
-                    "Erreur sauvegarde : " + e.getMessage(), Toast.LENGTH_LONG).show());
-            }
-        }
-    }
-
-    private void beginCreateBackup(String json) {
-        if (json == null || json.trim().isEmpty()) {
-            notifyBackup(false, "Aucune donnée à sauvegarder");
-            return;
-        }
-        pendingBackupJson = json;
-        String date = new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(new java.util.Date());
-        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
-        intent.addCategory(Intent.CATEGORY_OPENABLE);
-        intent.setType("application/json");
-        intent.putExtra(Intent.EXTRA_TITLE, "Sauvegarde_Cahier-de-Bord_" + date + ".json");
-        try { startActivityForResult(intent, CREATE_BACKUP); }
-        catch (Exception e) { pendingBackupJson = null; notifyBackup(false, "Impossible de créer le fichier"); }
-    }
-
-    private void beginOpenBackup() {
-        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-        intent.addCategory(Intent.CATEGORY_OPENABLE);
-        intent.setType("application/json");
-        try { startActivityForResult(intent, OPEN_BACKUP); }
-        catch (Exception e) { notifyBackup(false, "Impossible d'ouvrir les fichiers"); }
-    }
-
-    private void writeBackup(Uri uri, String json) {
-        try (OutputStream out = getContentResolver().openOutputStream(uri)) {
-            if (out == null) throw new IllegalStateException("Le fichier de destination est indisponible");
-            out.write(json.getBytes(StandardCharsets.UTF_8));
-            out.flush();
-            notifyBackup(true, "Sauvegarde enregistrée avec succès");
-            Toast.makeText(this, "Sauvegarde enregistrée", Toast.LENGTH_LONG).show();
-        } catch (Exception e) {
-            notifyBackup(false, "Échec de la sauvegarde : " + e.getMessage());
-        }
-    }
-
-    private void readBackup(Uri uri) {
-        try (java.io.InputStream in = getContentResolver().openInputStream(uri)) {
-            java.io.ByteArrayOutputStream buffer = new java.io.ByteArrayOutputStream();
-            if (in == null) throw new IllegalStateException("Le fichier est introuvable");
-            byte[] data = new byte[8192];
-            int n;
-            while ((n = in.read(data)) != -1) buffer.write(data, 0, n);
-            String quoted = org.json.JSONObject.quote(buffer.toString("UTF-8"));
-            runOnUiThread(() -> {
-                if (webView != null) webView.evaluateJavascript(
-                    "window.sauvegardeNativeTerminee(" + quoted + ")", null);
-            });
-        } catch (Exception e) {
-            notifyBackup(false, "Impossible de lire le fichier : " + e.getMessage());
-        }
-    }
-
-    private void notifyBackup(boolean ok, String message) {
-        runOnUiThread(() -> {
-            if (webView != null) {
-                String quoted = org.json.JSONObject.quote(message == null ? "" : message);
-                webView.evaluateJavascript(
-                    "window.sauvegardeNativeTerminee(null," + quoted + "," + ok + ")", null);
-            }
-            if (ok) Toast.makeText(this, message, Toast.LENGTH_LONG).show();
-        });
-    }
-
-    private class PrintBridge {
-        @JavascriptInterface
-        public void savePdf(String html, String fileName, boolean landscape) {
-            if (html == null || html.trim().isEmpty()) return;
-            runOnUiThread(() -> {
-                try {
-                    destroyPdfWebView();
-                    pendingPdfName = (fileName == null || fileName.trim().isEmpty())
-                        ? "document" : fileName.trim();
-                    pendingPdfLandscape = landscape;
-                    pdfWebView = new WebView(MainActivity.this);
-                    WebSettings settings = pdfWebView.getSettings();
-                    settings.setJavaScriptEnabled(false);
-                    settings.setDomStorageEnabled(true);
-                    settings.setAllowFileAccess(true);
-                    pdfWebView.setWebViewClient(new WebViewClient() {
-                        @Override
-                        public void onPageFinished(WebView v, String url) {
-                            super.onPageFinished(v, url);
-                            printPdfViaPrintManager();
-                        }
-                    });
-                    pdfWebView.loadDataWithBaseURL(
-                        "file:///android_asset/", html, "text/html", "UTF-8", null);
-                } catch (Exception e) {
-                    destroyPdfWebView();
-                    Toast.makeText(MainActivity.this,
-                        "Erreur PDF : " + e.getMessage(), Toast.LENGTH_LONG).show();
-                }
-            });
-        }
-    }
-
-    private void printPdfViaPrintManager() {
-        try {
-            PrintAttributes.MediaSize media = pendingPdfLandscape
-                ? PrintAttributes.MediaSize.ISO_A4.asLandscape()
-                : PrintAttributes.MediaSize.ISO_A4;
-            PrintAttributes attributes = new PrintAttributes.Builder()
-                .setMediaSize(media)
-                .setMinMargins(PrintAttributes.Margins.NO_MARGINS)
-                .setColorMode(PrintAttributes.COLOR_MODE_COLOR)
-                .build();
-            PrintManager printManager = (PrintManager) getSystemService(PRINT_SERVICE);
-            String jobName = pendingPdfName == null ? "document" : pendingPdfName;
-            printManager.print(jobName, pdfWebView.createPrintDocumentAdapter(jobName), attributes);
-            Toast.makeText(this,
-                "Choisis « Enregistrer au format PDF » dans la boîte d'impression",
-                Toast.LENGTH_LONG).show();
-        } catch (Exception e) {
-            Toast.makeText(this,
-                "Erreur impression PDF : " + e.getMessage(), Toast.LENGTH_LONG).show();
-        }
-    }
-
-    private void writePdfToUri(Uri destination) {
-        destroyPdfWebView();
-    }
-
-    private void destroyPdfWebView() {
-        if (pdfWebView != null) {
-            try { pdfWebView.stopLoading(); pdfWebView.destroy(); } catch (Exception ignored) {}
-            pdfWebView = null;
-        }
-    }
-}
+            String nomCorrige = corrigerNomAvecMime(nom, mimetype);
+            String mimeFinal = mimetype;
+            String lower = nomCorrige.toLowerCase(Locale.ROOT);
+            if (mimeFinal == null || mimeFinal.isEmpty() || mimeFinal.equals("
