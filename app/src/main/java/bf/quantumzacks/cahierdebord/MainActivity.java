@@ -25,6 +25,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.Locale;
 
 public class MainActivity extends Activity {
 
@@ -117,14 +118,14 @@ public class MainActivity extends Activity {
             public void chooseBackup() { runOnUiThread(() -> beginOpenBackup()); }
         }, "NativeBackup");
 
-        // Pont pour l'impression : remplace window.print()
         view.addJavascriptInterface(new Object() {
             @JavascriptInterface
             public void imprimerPage() {
                 runOnUiThread(() -> {
                     try {
                         PrintManager printManager = (PrintManager) getSystemService(PRINT_SERVICE);
-                        printManager.print("CahierDeBord", webView.createPrintDocumentAdapter("CahierDeBord"), null);
+                        printManager.print("CahierDeBord",
+                            webView.createPrintDocumentAdapter("CahierDeBord"), null);
                     } catch (Exception e) {
                         Toast.makeText(MainActivity.this,
                             "Erreur impression : " + e.getMessage(), Toast.LENGTH_LONG).show();
@@ -133,7 +134,6 @@ public class MainActivity extends Activity {
             }
         }, "NativePrintDirect");
 
-        // Redéfinir window.print pour appeler l'impression native
         view.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest request) {
@@ -142,23 +142,13 @@ public class MainActivity extends Activity {
             }
 
             @Override
-            public void onPageStarted(WebView v, String url, android.graphics.Bitmap favicon) {
-                super.onPageStarted(v, url, favicon);
-            }
-
-            @Override
             public void onPageFinished(WebView v, String url) {
                 super.onPageFinished(v, url);
                 v.evaluateJavascript(
                     "(function(){" +
-                    "  if (!window.print || !window.__printPatched) {" +
+                    "  if (!window.__printPatched) {" +
                     "    window.print = function(){ try{ NativePrintDirect.imprimerPage(); }catch(e){} };" +
                     "    window.__printPatched = true;" +
-                    "  }" +
-                    "  if (!window.__blobPatched) {" +
-                    "    const origCreate = URL.createObjectURL;" +
-                    "    URL.createObjectURL = function(blob){ return origCreate.call(URL, blob); };" +
-                    "    window.__blobPatched = true;" +
                     "  }" +
                     "})()",
                     null
@@ -200,24 +190,22 @@ public class MainActivity extends Activity {
             }
         });
 
-        // Interception des téléchargements (blob: pour XLSX.writeFile, data: pour PDF inline, etc.)
         view.setDownloadListener((url, userAgent, contentDisposition, mimetype, length) -> {
             if (url.startsWith("blob:")) {
-                // Convertit le blob en base64 via JS et le passe à Android.sauvegarderFichier
-                String nom = extraireNomFichier(contentDisposition, mimetype);
+                final String nomInitial = extraireNomFichier(contentDisposition, mimetype);
                 String js = "(function(){" +
                     "fetch('" + url + "').then(r=>r.blob()).then(b=>{" +
+                    "  const mime = b.type || '';" +
                     "  const reader=new FileReader();" +
                     "  reader.onloadend=function(){" +
                     "    const base64=reader.result.split(',')[1];" +
-                    "    Android.sauvegarderFichier(base64, " + jsQuote(nom) + ", " + jsQuote(mimetype) + ");" +
+                    "    Android.sauvegarderFichier(base64, " + jsQuote(nomInitial) + ", mime);" +
                     "  };" +
                     "  reader.readAsDataURL(b);" +
                     "}).catch(e=>{ console.error(e); });" +
                     "})()";
                 view.evaluateJavascript(js, null);
             } else if (url.startsWith("data:")) {
-                // data:application/pdf;base64,...
                 try {
                     int idx = url.indexOf(",");
                     if (idx > 0) {
@@ -230,7 +218,6 @@ public class MainActivity extends Activity {
                     Toast.makeText(this, "Erreur fichier data : " + e.getMessage(), Toast.LENGTH_LONG).show();
                 }
             } else {
-                // URL http/https → ouvre dans le navigateur
                 try {
                     Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
                     startActivity(intent);
@@ -241,7 +228,8 @@ public class MainActivity extends Activity {
 
     private String jsQuote(String s) {
         if (s == null) return "''";
-        return "'" + s.replace("\\", "\\\\").replace("'", "\\'").replace("\n", "\\n").replace("\r", "") + "'";
+        return "'" + s.replace("\\", "\\\\").replace("'", "\\'")
+            .replace("\n", "\\n").replace("\r", "") + "'";
     }
 
     private String extraireNomFichier(String contentDisposition, String mimetype) {
@@ -253,20 +241,53 @@ public class MainActivity extends Activity {
             }
         }
         if (nom == null || nom.isEmpty()) {
-            String ext = ".bin";
-            if (mimetype != null) {
-                if (mimetype.contains("spreadsheet")) ext = ".xlsx";
-                else if (mimetype.contains("pdf")) ext = ".pdf";
-                else if (mimetype.contains("json")) ext = ".json";
-                else if (mimetype.contains("csv")) ext = ".csv";
-            }
+            String ext = extensionSelonMime(mimetype);
+            if (ext == null) ext = ".bin";
             nom = "export_" + System.currentTimeMillis() + ext;
         }
+        // Si l'extension est .bin, on va tenter de la corriger plus tard avec le vrai type MIME
         return nom;
+    }
+
+    private String extensionSelonMime(String mimetype) {
+        if (mimetype == null) return null;
+        String m = mimetype.toLowerCase(Locale.ROOT);
+        if (m.contains("pdf")) return ".pdf";
+        if (m.contains("spreadsheet") || m.contains("excel") || m.contains("sheet")) return ".xlsx";
+        if (m.contains("json")) return ".json";
+        if (m.contains("csv")) return ".csv";
+        if (m.contains("image/png")) return ".png";
+        if (m.contains("image/jpeg") || m.contains("image/jpg")) return ".jpg";
+        return null;
+    }
+
+    private String corrigerNomAvecMime(String nom, String mimetype) {
+        if (nom == null) nom = "export";
+        String lower = nom.toLowerCase(Locale.ROOT);
+        boolean aExtension = lower.endsWith(".pdf") || lower.endsWith(".xlsx")
+            || lower.endsWith(".json") || lower.endsWith(".csv")
+            || lower.endsWith(".png") || lower.endsWith(".jpg");
+        if (aExtension) return nom;
+        String ext = extensionSelonMime(mimetype);
+        if (ext == null) ext = ".pdf"; // par défaut : PDF
+        if (lower.endsWith(".bin")) {
+            return nom.substring(0, nom.length() - 4) + ext;
+        }
+        return nom + ext;
     }
 
     private void enregistrerFichierDansDownloads(byte[] bytes, String nom, String mimetype) {
         try {
+            nom = corrigerNomAvecMime(nom, mimetype);
+            // Détermine le bon mime selon l'extension finale
+            String lower = nom.toLowerCase(Locale.ROOT);
+            if (mimetype == null || mimetype.isEmpty() || mimetype.equals("application/octet-stream")) {
+                if (lower.endsWith(".pdf")) mimetype = "application/pdf";
+                else if (lower.endsWith(".xlsx")) mimetype = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+                else if (lower.endsWith(".json")) mimetype = "application/json";
+                else if (lower.endsWith(".csv")) mimetype = "text/csv";
+            }
+
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 ContentValues values = new ContentValues();
                 values.put(MediaStore.Downloads.DISPLAY_NAME, nom);
@@ -289,7 +310,7 @@ public class MainActivity extends Activity {
                 }
             }
             runOnUiThread(() -> Toast.makeText(this,
-                "Fichier enregistré dans Téléchargements : " + nom, Toast.LENGTH_LONG).show());
+                "Fichier enregistré : " + nom, Toast.LENGTH_LONG).show());
         } catch (Exception e) {
             runOnUiThread(() -> Toast.makeText(this,
                 "Erreur enregistrement : " + e.getMessage(), Toast.LENGTH_LONG).show());
