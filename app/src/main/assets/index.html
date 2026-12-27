@@ -1,4 +1,13 @@
-<!DOCTYPE html><html lang="fr"><head><script>
+<!DOCTYPE html><html lang="fr"><head>
+<!-- PATCH_ANDROID_DEBUG -->
+<script>
+window.onerror = function(msg, url, line) { console.error('JS ERROR:', msg, 'at line', line); };
+document.addEventListener('DOMContentLoaded', function() {
+  if (window.AndroidPdf === undefined) console.warn('Pont AndroidPdf non injecté !');
+  else console.log('Pont AndroidPdf disponible ✔');
+});
+</script>
+<script>
 (function(){
   var origOpen = window.open;
   window.open = function(url){
