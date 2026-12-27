@@ -1,4 +1,25 @@
-<!DOCTYPE html><html lang="fr"><head><script>
+<!DOCTYPE html><html lang="fr"><head>
+<!-- PATCH_ANDROID_DEBUG -->
+<script>
+window.onerror = function(msg, url, line, col, err) {
+  try {
+    var d = document.createElement('div');
+    d.style.cssText = 'position:fixed;top:0;left:0;right:0;background:#c00;color:#fff;padding:8px;font-size:13px;z-index:99999;white-space:pre-wrap';
+    d.textContent = 'JS ERROR: ' + msg + '\nLigne ' + line + ':' + col + '\n' + (url||'');
+    document.documentElement.appendChild(d);
+  } catch(e) {}
+  return false;
+};
+document.addEventListener('DOMContentLoaded', function() {
+  console.log('Pont AndroidPdf:', typeof window.AndroidPdf,
+              '| NativePrint:', typeof window.NativePrint,
+              '| Android:', typeof window.Android,
+              '| NativeBackup:', typeof window.NativeBackup,
+              '| NativePrintDirect:', typeof window.NativePrintDirect);
+});
+</script>
+
+<script>
 (function(){
   var origOpen = window.open;
   window.open = function(url){
